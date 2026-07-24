@@ -31,13 +31,19 @@ APP_PATH="$OUT_DIR/audiobooks.app"
 cd "$(dirname "$0")"
 
 # --- version --------------------------------------------------------------
+# The macOS preset's version fields are intentionally left blank so Godot pulls
+# the version from the project; mirror that resolution order here for the
+# artifact filenames: explicit arg > preset short_version > project version.
 if [[ $# -ge 1 ]]; then
   VERSION="$1"
 else
   VERSION="$(sed -n 's/^application\/short_version="\(.*\)"/\1/p' export_presets.cfg | head -1)"
+  if [[ -z "$VERSION" ]]; then
+    VERSION="$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot | head -1)"
+  fi
 fi
 if [[ -z "${VERSION:-}" ]]; then
-  echo "error: no version given and none found in export_presets.cfg" >&2
+  echo "error: no version given, and none in export_presets.cfg or project.godot" >&2
   exit 1
 fi
 
