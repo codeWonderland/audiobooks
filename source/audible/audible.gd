@@ -479,12 +479,29 @@ func _get_license(asin: String) -> Dictionary:
 	var url: String = meta.get("content_url", {}).get("offline_url", "")
 	var lr: String = cl.get("license_response", "")
 	if url.is_empty() or lr.is_empty():
+		push_warning("Audible license denied for %s: %s" % [asin, JSON.stringify(cl)])
 		var reason = cl.get("message", cl.get("status_code", "incomplete license"))
+		var why := _denial_reasons(cl)
+		if not why.is_empty():
+			reason = "%s (%s)" % [reason, why]
 		return {"ok": false, "error": "License response %s." % reason}
 	var voucher := _decrypt_voucher(lr, str(cl.get("asin", asin)))
 	if voucher.is_empty():
 		return {"ok": false, "error": "Could not decrypt the download voucher."}
 	return {"ok": true, "url": url, "key": voucher.key, "iv": voucher.iv}
+
+## Summarises content_license.license_denial_reasons as
+## "<validationType>: <rejectionReason>; ...", or "" if none given.
+func _denial_reasons(cl: Dictionary) -> String:
+	var parts := PackedStringArray()
+	var reasons = cl.get("license_denial_reasons", [])
+	if reasons is Array:
+		for r in reasons:
+			if r is Dictionary:
+				var kind := str(r.get("validationType", r.get("validation_type", "")))
+				var why := str(r.get("rejectionReason", r.get("rejection_reason", r.get("message", ""))))
+				parts.append(("%s: %s" % [kind, why]) if not kind.is_empty() else why)
+	return "; ".join(parts)
 
 ## Derives the AAXC key/iv per docs/audible-protocol.md §6.
 func _decrypt_voucher(license_response_b64: String, asin: String) -> Dictionary:
