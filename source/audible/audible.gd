@@ -54,11 +54,50 @@ func customer_name() -> String:
 func country() -> String:
 	return _auth.get("country", "us")
 
+## Signs out locally right away, then (best effort) deregisters this device on
+## Amazon so repeated sign-ins don't pile up "Audible for iPhone" devices.
 func disconnect_account() -> void:
+	var old := _auth
 	_auth = {}
 	if FileAccess.file_exists(AUTH_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(AUTH_PATH))
 	state_changed.emit()
+	await _deregister(old)
+
+## POST /auth/deregister for the device in `auth` (see docs/audible-protocol.md §7).
+func _deregister(auth: Dictionary) -> bool:
+	var refresh: String = auth.get("refresh_token", "")
+	if refresh.is_empty():
+		return false
+	var dom: String = MARKETS.get(auth.get("country", "us"), MARKETS.us).domain
+	var access := await _refresh_access_token(refresh, dom)
+	if access.is_empty():
+		push_warning("Audible deregister: couldn't refresh the access token.")
+		return false
+	var resp := await _http("https://api.amazon.%s/auth/deregister" % dom,
+			PackedStringArray(["Content-Type: application/json", "Authorization: Bearer " + access]),
+			HTTPClient.METHOD_POST, JSON.stringify({"deregister_all_existing_accounts": false}))
+	if not resp.ok:
+		push_warning("Audible deregister HTTP %s: %s" % [resp.status,
+				(resp.body as PackedByteArray).get_string_from_utf8()])
+	return resp.ok
+
+## Exchanges the long-lived refresh token for a fresh bearer access token.
+func _refresh_access_token(refresh_token: String, dom: String) -> String:
+	var body := _encode_query({
+		"app_name": "Audible",
+		"app_version": "3.56.2",
+		"source_token": refresh_token,
+		"requested_token_type": "access_token",
+		"source_token_type": "refresh_token",
+	})
+	var resp := await _http("https://api.amazon.%s/auth/token" % dom,
+			PackedStringArray(["Content-Type: application/x-www-form-urlencoded"]),
+			HTTPClient.METHOD_POST, body)
+	if not resp.ok:
+		return ""
+	var parsed = JSON.parse_string((resp.body as PackedByteArray).get_string_from_utf8())
+	return str(parsed.get("access_token", "")) if parsed is Dictionary else ""
 
 # --- Login: step 1, build the sign-in URL -----------------------------------
 
@@ -482,6 +521,9 @@ func _get_license(asin: String) -> Dictionary:
 		push_warning("Audible license denied for %s: %s" % [asin, JSON.stringify(cl)])
 		var reason = cl.get("message", cl.get("status_code", "incomplete license"))
 		var why := _denial_reasons(cl)
+		if why.contains("CustomerThrottled"):
+			return {"ok": false, "error": "Audible is temporarily limiting downloads on your " \
+					+ "account. Wait a while (often a few hours) and try again."}
 		if not why.is_empty():
 			reason = "%s (%s)" % [reason, why]
 		return {"ok": false, "error": "License response %s." % reason}

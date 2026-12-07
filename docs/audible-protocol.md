@@ -121,3 +121,26 @@ Signed `GET https://www.audible.com/license/token?player_manuf=Audible,iPhone&ac
   → `content_license` with an encrypted `license_response` (the AAXC voucher:
   key+iv) and a download URL. Voucher is AES-decrypted with a key/iv derived
   from `device_serial + customer_id + asin`. (Implemented in Phase 2b.)
+
+## 7. Sign-out (device deregistration)
+
+Each sign-in registers a new device, so signing out deregisters it to keep the
+account's device list from growing:
+
+1. `POST https://api.amazon.<domain>/auth/token` (form-encoded) with
+   `app_name=Audible`, `app_version`, `source_token=<refresh_token>`,
+   `source_token_type=refresh_token`, `requested_token_type=access_token` →
+   `{"access_token": ..., "expires_in": 3600}`.
+2. `POST https://api.amazon.<domain>/auth/deregister` with
+   `Authorization: Bearer <access_token>` and JSON
+   `{"deregister_all_existing_accounts": false}` (only this device).
+
+The local credentials are cleared first, so sign-out works offline; the
+deregister is best effort.
+
+## License denials
+
+When `content_license` has no `license_response`, `license_denial_reasons` lists
+`{validationType, rejectionReason, message}` entries. `Membership`/`AYCL`
+denials are normal for owned (non-Plus) titles. `CustomerThrottled` means
+Audible is rate-limiting license requests for the account; it clears on its own.
